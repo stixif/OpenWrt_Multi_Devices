@@ -67,6 +67,9 @@ jobs:
           - name: Cudy_re3000_v1
             config: configs/Cudy_re3000_v1.config
 
+          - name: avm_fritzbox-7530
+            config: configs/AVM_7530_WAN_DECT.config
+
     steps:
 
       - uses: actions/checkout@v4
