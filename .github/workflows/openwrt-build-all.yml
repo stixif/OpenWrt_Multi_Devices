@@ -20,9 +20,10 @@ jobs:
       build_stable: ${{ steps.check.outputs.build_stable }}
       build_master: ${{ steps.check.outputs.build_master }}
       any_build: ${{ steps.check.outputs.any_build }}
+      run_date: ${{ steps.check.outputs.run_date }}
 
     steps:
-      - name: Check OpenWrt commits
+      - name: Check OpenWrt commits & set run timestamp
         id: check
         run: |
           TAGS=$(git ls-remote --tags https://github.com/${{ github.repository }})
@@ -42,10 +43,10 @@ jobs:
             BUILD_STABLE=true
             BUILD_MASTER=true
           else
-            if ! echo "$TAGS" | grep -q "stable-.*-${STABLE_SHORT}$"; then
+            if ! echo "$TAGS" | grep -q "refs/tags/stable-openwrt-25.12-${STABLE_SHORT}$"; then
               BUILD_STABLE=true
             fi
-            if ! echo "$TAGS" | grep -q "snapshot-.*-${MASTER_SHORT}$"; then
+            if ! echo "$TAGS" | grep -q "refs/tags/snapshot-master-${MASTER_SHORT}$"; then
               BUILD_MASTER=true
             fi
           fi
@@ -59,6 +60,7 @@ jobs:
           echo "build_stable=$BUILD_STABLE" >> $GITHUB_OUTPUT
           echo "build_master=$BUILD_MASTER" >> $GITHUB_OUTPUT
           echo "any_build=$ANY_BUILD" >> $GITHUB_OUTPUT
+          echo "run_date=$(date +%F-%H%M)" >> $GITHUB_OUTPUT
 
   build:
     needs: prepare
@@ -85,12 +87,9 @@ jobs:
             config: configs/Cudy_re3000_v1.config
           - name: avm_fritzbox-7530
             config: configs/AVM_7530_WAN_DECT.config
-        exclude:
-          - branch: openwrt-25.12
-            # Falls stable keinen neuen Commit hat, wird es im Step übersprungen
 
     steps:
-      - name: Check if this branch needs build
+      - name: Check if branch requires build
         id: skip_check
         run: |
           if [ "${{ matrix.branch }}" = "openwrt-25.12" ] && [ "${{ needs.prepare.outputs.build_stable }}" != "true" ]; then
@@ -126,23 +125,34 @@ jobs:
           cd openwrt
           echo "COMMIT=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
 
+      - name: Cache OpenWrt downloads (dl)
+        if: steps.skip_check.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: openwrt-dl-${{ matrix.branch }}-${{ hashFiles(matrix.device.config) }}
+          restore-keys: |
+            openwrt-dl-${{ matrix.branch }}-
+            openwrt-dl-
+
       - name: Update feeds
         if: steps.skip_check.outputs.run == 'true'
         run: |
           cd openwrt
-          # Falls opendectcell genutzt wird, hier einkommentieren:
+          # Falls openDECTcell genutzt wird, hier einkommentieren:
           # echo "src-git opendectcell https://github.com/openDECTcell/opendectcell.git" >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Load device config
+      - name: Load device config & generate diffconfig
         if: steps.skip_check.outputs.run == 'true'
         run: |
           cp ${{ matrix.device.config }} openwrt/.config
           cd openwrt
           make defconfig
+          ./scripts/diffconfig.sh > $GITHUB_WORKSPACE/diffconfig-${{ matrix.device.name }}.txt
 
-      - name: Download & Compile firmware
+      - name: Download & compile firmware
         if: steps.skip_check.outputs.run == 'true'
         run: |
           cd openwrt
@@ -151,19 +161,31 @@ jobs:
           make toolchain/install -j$(nproc)
           make -j$(nproc) V=s
 
-      - name: Organize & rename firmware
+      - name: Organize & uniquely rename artifacts
         if: steps.skip_check.outputs.run == 'true'
         run: |
           cd openwrt/bin/targets/*/*
           rm -rf packages
           echo "DIR=$PWD" >> $GITHUB_ENV
-          echo "DATE=$(date +%F-%H%M)" >> $GITHUB_ENV
-          cp version.buildinfo $GITHUB_WORKSPACE/version.buildinfo
 
-          # Eindeutigen Gerätenamen in die Firmware-Dateien einbauen
+          DEVICE="${{ matrix.device.name }}"
+
+          # Prüfen, ob mindestens ein sysupgrade-Image gebaut wurde
+          ls -lh *sysupgrade*.bin
+
+          # Alle Dateien eindeutig mit Gerätenamen versehen (verhindert Kollisionen im Bündel-Release)
           for f in *squashfs*.bin; do
-            mv "$f" "${f/.bin/-${{ matrix.device.name }}.bin}"
+            mv "$f" "${f/.bin/-${DEVICE}.bin}"
           done
+
+          for f in *.manifest; do
+            mv "$f" "${f/.manifest/-${DEVICE}.manifest}"
+          done
+
+          mv sha256sums "sha256sums-${DEVICE}.txt"
+          cp version.buildinfo $GITHUB_WORKSPACE/version.buildinfo
+          mv version.buildinfo "version-${DEVICE}.buildinfo"
+          cp $GITHUB_WORKSPACE/diffconfig-${DEVICE}.txt .
 
       - name: Extract version & changelog
         id: meta
@@ -182,7 +204,7 @@ jobs:
             echo "CHANGELOG"
           } >> $GITHUB_OUTPUT
 
-      - name: Prepare release metadata
+      - name: Prepare bundle release metadata
         if: steps.skip_check.outputs.run == 'true'
         run: |
           if [ "${{ matrix.branch }}" = "master" ]; then
@@ -193,13 +215,13 @@ jobs:
             echo "PREFIX=stable" >> $GITHUB_ENV
           fi
 
-      - name: Set tag and release name
+      - name: Set bundle tag and release name
         if: steps.skip_check.outputs.run == 'true'
         run: |
-          echo "TAG=${PREFIX}-${{ matrix.device.name }}-${COMMIT}" >> $GITHUB_ENV
-          echo "NAME=${PREFIX}-${{ matrix.device.name }}-${DATE}" >> $GITHUB_ENV
+          echo "TAG=${PREFIX}-${{ matrix.branch }}-${COMMIT}" >> $GITHUB_ENV
+          echo "NAME=${PREFIX}-${{ matrix.branch }}-${{ needs.prepare.outputs.run_date }} (${COMMIT})" >> $GITHUB_ENV
 
-      - name: Create release
+      - name: Upload to bundle release
         if: steps.skip_check.outputs.run == 'true'
         uses: softprops/action-gh-release@v2
         with:
@@ -207,12 +229,19 @@ jobs:
           name: ${{ env.NAME }}
           prerelease: ${{ env.PRERELEASE }}
           body: |
-            Device: ${{ matrix.device.name }}
             Branch: ${{ matrix.branch }}
             Version: ${{ steps.meta.outputs.version }}
             Revision: ${{ steps.meta.outputs.revision }}
             Commit: ${{ env.COMMIT }}
-            Build Date: ${{ env.DATE }}
+            Build Date: ${{ needs.prepare.outputs.run_date }}
+
+            ### Included Devices
+            - Beryl_gl-mt3000
+            - Flint2_gl-mt6000
+            - Flint2_gl-mt6000-Master
+            - Flint2_gl-mt6000-WAN
+            - Cudy_re3000_v1
+            - avm_fritzbox-7530
 
             ### Recent OpenWrt Changes
             ${{ steps.meta.outputs.log }}
@@ -220,11 +249,12 @@ jobs:
             ${{ env.DIR }}/*sysupgrade*.bin
             ${{ env.DIR }}/*.buildinfo
             ${{ env.DIR }}/*.manifest
-            ${{ env.DIR }}/sha256sums
+            ${{ env.DIR }}/sha256sums-*.txt
+            ${{ env.DIR }}/diffconfig-*.txt
 
   cleanup:
     needs: build
-    if: always() && needs.build.result == 'success'
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -245,8 +275,10 @@ jobs:
 
       - name: Keep latest 10 workflow runs
         run: |
-          RUN_IDS=$(gh api "repos/${{ github.repository }}/actions/workflows/openwrt.yml/runs?per_page=100" \
-            --jq '.workflow_runs | sort_by(.created_at) | reverse | .[10:] | .[].id' 2>/dev/null || true)
+          RUN_IDS=$(gh run list --workflow "${{ github.workflow }}" --limit 100 --json databaseId,createdAt \
+            | jq -r --argjson keep "$KEEP_LATEST" '
+                sort_by(.createdAt) | reverse | .[$keep:] | .[].databaseId
+              ' 2>/dev/null || true)
 
           for id in $RUN_IDS; do
             echo "Lösche alten Workflow-Run: $id"
