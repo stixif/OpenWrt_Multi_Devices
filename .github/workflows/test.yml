@@ -110,17 +110,34 @@ jobs:
           fi
           echo "Quelle: $BASE"
 
-          # HTTP/1.1 erzwingen und wiederholen: downloads.openwrt.org bricht HTTP/2-Streams gelegentlich ab
-          CURL="curl -fsSL --http1.1 --retry 8 --retry-delay 5 --retry-all-errors --connect-timeout 20"
-          $CURL "$BASE/sha256sums" -o sha256sums
+          # wget: setzt abgebrochene Downloads fort (-c), wiederholt bei Fehlern und
+          # zeigt den Fortschritt im Log (ein Punkt = 1 MB-Schritt, Zwischenstand je GB)
+          # downloads.openwrt.org kappt Verbindungen gelegentlich mitten im Transfer.
+          dl() {
+            local url="$1" out="$2" attempt
+            for attempt in 1 2 3 4 5 6 7 8; do
+              echo ">>> Download $out (Versuch $attempt/8)"
+              if wget -c --tries=3 --waitretry=5 --retry-connrefused \
+                      --connect-timeout=20 --read-timeout=30 \
+                      --progress=dot:mega -O "$out" "$url"; then
+                echo ">>> fertig: $(du -h "$out" | cut -f1)"
+                return 0
+              fi
+              echo ">>> Abbruch bei $(du -h "$out" 2>/dev/null | cut -f1), setze fort in 10 s ..."
+              sleep 10
+            done
+            echo "::error::Download von $url endgültig fehlgeschlagen"
+            return 1
+          }
+
+          dl "$BASE/sha256sums" sha256sums
           IB_FILE=$(awk '{print $2}' sha256sums | sed 's/^\*//' | grep -E '^openwrt-imagebuilder-.*\.tar\.zst$' | head -n1)
           SDK_FILE=$(awk '{print $2}' sha256sums | sed 's/^\*//' | grep -E '^openwrt-sdk-.*\.tar\.zst$' | head -n1)
           [ -n "$IB_FILE" ]  || { echo "::error::Kein ImageBuilder in $BASE gefunden"; exit 1; }
           [ -n "$SDK_FILE" ] || { echo "::error::Kein SDK in $BASE gefunden"; exit 1; }
 
-          for f in "$IB_FILE" "$SDK_FILE"; do
-            $CURL "$BASE/$f" -o "$f"
-          done
+          dl "$BASE/$IB_FILE"  "$IB_FILE"
+          dl "$BASE/$SDK_FILE" "$SDK_FILE"
           sha256sum -c --ignore-missing sha256sums
 
           mkdir ib sdk
