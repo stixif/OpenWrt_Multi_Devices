@@ -110,13 +110,17 @@ jobs:
           fi
           echo "Quelle: $BASE"
 
-          curl -fsSL "$BASE/sha256sums" -o sha256sums
+          # HTTP/1.1 erzwingen und wiederholen: downloads.openwrt.org bricht HTTP/2-Streams gelegentlich ab
+          CURL="curl -fsSL --http1.1 --retry 8 --retry-delay 5 --retry-all-errors --connect-timeout 20"
+          $CURL "$BASE/sha256sums" -o sha256sums
           IB_FILE=$(awk '{print $2}' sha256sums | sed 's/^\*//' | grep -E '^openwrt-imagebuilder-.*\.tar\.zst$' | head -n1)
           SDK_FILE=$(awk '{print $2}' sha256sums | sed 's/^\*//' | grep -E '^openwrt-sdk-.*\.tar\.zst$' | head -n1)
           [ -n "$IB_FILE" ]  || { echo "::error::Kein ImageBuilder in $BASE gefunden"; exit 1; }
           [ -n "$SDK_FILE" ] || { echo "::error::Kein SDK in $BASE gefunden"; exit 1; }
 
-          wget -q "$BASE/$IB_FILE" "$BASE/$SDK_FILE"
+          for f in "$IB_FILE" "$SDK_FILE"; do
+            $CURL "$BASE/$f" -o "$f"
+          done
           sha256sum -c --ignore-missing sha256sums
 
           mkdir ib sdk
