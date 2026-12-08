@@ -283,6 +283,12 @@ jobs:
             echo
           } > body.md
 
+          # .bin-Images einzeln (ungepackt), alles andere in EIN Zip
+          mkdir -p assets
+          mv release-files/*.bin assets/
+          (cd release-files && zip -q -r "$GITHUB_WORKSPACE/assets/build-info-${BRANCH}-${SHORT}.zip" .)
+          ls -lh assets
+
           echo "has_files=true" >> "$GITHUB_OUTPUT"
           echo "name=${PREFIX}-${BRANCH}-${RUN_DATE} (${SHORT})" >> "$GITHUB_OUTPUT"
 
@@ -295,7 +301,7 @@ jobs:
           prerelease: ${{ matrix.prerelease == 'true' }}
           make_latest: ${{ matrix.prerelease == 'false' }}
           body_path: body.md
-          files: release-files/*
+          files: assets/*
 
   # ---------------------------------------------------------------------------
   # 4) Aufräumen: nur die neuesten N Releases / Workflow-Runs behalten
