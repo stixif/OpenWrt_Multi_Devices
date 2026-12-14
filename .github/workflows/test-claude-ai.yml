@@ -304,7 +304,7 @@ jobs:
           files: assets/*
 
   # ---------------------------------------------------------------------------
-  # 4) Aufräumen: nur die neuesten N Releases / Workflow-Runs behalten
+  # 4) Aufräumen: nur die neuesten N Workflow-Runs behalten
   # ---------------------------------------------------------------------------
   cleanup:
     needs: [prepare, release]
@@ -315,17 +315,6 @@ jobs:
       GH_REPO: ${{ github.repository }} # ohne Checkout braucht gh den Repo-Kontext
 
     steps:
-      - name: Keep latest releases across entire repository
-        run: |
-          OLD_TAGS=$(gh release list --limit 1000 --json tagName,createdAt \
-            | jq -r --argjson keep "$KEEP_LATEST" \
-                'sort_by(.createdAt) | reverse | .[$keep:] | .[].tagName')
-
-          for tag in $OLD_TAGS; do
-            echo "Lösche altes Release & Tag: $tag"
-            gh release delete "$tag" --yes --cleanup-tag || true
-          done
-
       - name: Keep latest workflow runs
         env:
           WORKFLOW_NAME: ${{ github.workflow }}
