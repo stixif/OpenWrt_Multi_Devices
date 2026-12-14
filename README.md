@@ -10,13 +10,17 @@ Cudy_re3000-v1
 ## Build-Workflow mit Bereinigung
 
 `openwrt-build-release.yml` kann manuell gestartet werden und läuft sonntags um
-04:00 UTC. Der bestehende Build-Workflow bleibt ebenfalls aktiv.
+04:00 UTC. Der bisherige Workflow für einzelne Geräte-Releases ist stillgelegt.
 
-Nach einem erfolgreichen Build bleiben die zehn neuesten vollständigen Build-Sätze
-mit allen Geräte-Releases und ihren Dateien erhalten. Unvollständige Build-Sätze
-bleiben ebenfalls erhalten. Bisherige Releases ohne Laufzuordnung, auch aus anderen
-Workflows, sowie ältere vollständige Build-Sätze werden mit ihren Dateien und
-Tags gelöscht. Die Release-Bereinigung der beiden bisherigen Workflows ist deaktiviert.
+Ein erfolgreicher Build veröffentlicht je ein Stable-Release und ein Snapshot-
+Pre-Release für alle Geräte. Die Sysupgrade-Images liegen einzeln vor; alle
+übrigen Dateien sind pro Release in einem ZIP-Archiv enthalten. Die Release Notes
+enthalten alle OpenWrt-Commit-Nachrichten seit dem vorherigen Sammel-Release des
+jeweiligen Branches; beim ersten Sammel-Release nur den aktuellen Commit.
+Das ZIP-Archiv muss wegen des GitHub-Limits kleiner als 2 GiB sein.
+
+Pro Kategorie bleiben die zehn neuesten Sammel-Releases erhalten. Bisherige
+Einzel-Releases werden nicht gelöscht.
 
 Zusätzlich bleiben repositoryweit die zehn neuesten Workflow-Ausführungen erhalten.
 Ältere abgeschlossene Ausführungen werden mit ihren Artefakten und Logs gelöscht;

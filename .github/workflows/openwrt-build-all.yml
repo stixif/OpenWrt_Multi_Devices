@@ -5,8 +5,6 @@ permissions:
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 4 * * 0"
 
 env:
   REPO_URL: https://github.com/openwrt/openwrt.git
@@ -22,21 +20,11 @@ jobs:
       build: ${{ steps.check.outputs.build }}
 
     steps:
-      - name: Check OpenWrt commit
+      - name: Legacy workflow disabled
         id: check
         run: |
-          LATEST=$(git ls-remote --heads $REPO_URL $REPO_BRANCH | awk '{print $1}')
-          echo "Latest commit $LATEST"
-
-          if git ls-remote --tags https://github.com/${{ github.repository }} | grep $LATEST
-          then
-            echo "No new commit -> skip build"
-            echo "build=false" >> $GITHUB_OUTPUT
-          else
-            echo "New commit -> build"									  
-            echo "build=true" >> $GITHUB_OUTPUT
-          fi
-          echo "commit=${LATEST:0:7}" >> $GITHUB_OUTPUT													   
+          echo "The combined release workflow replaces individual device releases."
+          echo "build=false" >> "$GITHUB_OUTPUT"
 
   build:
     needs: prepare
