@@ -109,31 +109,32 @@ jobs:
       - name: Debug firmware output
         run: |
           echo "=== Target directories ==="
-          find openwrt/bin/targets -maxdepth 3 -type d
-      
-          echo "=== Firmware images ==="
-          find openwrt/bin/targets -type f \
-            \( -name "*.bin" -o -name "*.img" \)
-      
-          echo "=== Build information ==="
-          ls -lah openwrt/bin/targets/
+          find openwrt/bin -type d -path '*/targets/*/*' -print
 
-      
+          echo "=== Firmware images ==="
+          find openwrt/bin -type f \
+            \( -name "*.bin" -o -name "*.img" \)
+
+          echo "=== Build information ==="
+          find openwrt/bin -type f -path '*/targets/*/*' \
+            \( -name "*.buildinfo" -o -name "*.manifest" -o -name "sha256sums" \) \
+            -exec ls -lah {} +
+
       - name: Collect firmware and build files
         run: |
           set -euo pipefail
           shopt -s nullglob
-          
+
           echo "=== Suche Target-Verzeichnisse für $DEVICE ==="
-          
-          targets=(openwrt/bin/targets/*/*)
-          
+
+          mapfile -t targets < <(find openwrt/bin -type d -path '*/targets/*/*' -print)
+
           if [ "${#targets[@]}" -eq 0 ]; then
               echo "::error::No target directory found for $DEVICE."
-              find openwrt/bin/targets -maxdepth 4 -print 2>/dev/null || true
+              find openwrt/bin -maxdepth 5 -print 2>/dev/null || true
               exit 1
           fi
-          
+
           # Nur Verzeichnisse berücksichtigen
           valid_targets=()
           for dir in "${targets[@]}"; do
@@ -154,7 +155,7 @@ jobs:
           
           if [ "${#images[@]}" -eq 0 ]; then
               echo "::error::No sysupgrade image for $DEVICE."
-              find openwrt/bin/targets -type f -print
+              find openwrt/bin -type f -print
               exit 1
           fi
           
