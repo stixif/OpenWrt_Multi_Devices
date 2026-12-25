@@ -106,6 +106,19 @@ jobs:
           make toolchain/install -j"$(nproc)"
           make -j"$(nproc)" V=s
 
+      - name: Debug firmware output
+        run: |
+          echo "=== Target directories ==="
+          find openwrt/bin/targets -maxdepth 3 -type d
+      
+          echo "=== Firmware images ==="
+          find openwrt/bin/targets -type f \
+            \( -name "*.bin" -o -name "*.img" \)
+      
+          echo "=== Build information ==="
+          ls -lah openwrt/bin/targets/
+
+      
       - name: Collect firmware and build files
         run: |
           shopt -s nullglob
