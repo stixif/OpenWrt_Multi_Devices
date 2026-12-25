@@ -1,5 +1,5 @@
 # Baut alle Geräte und veröffentlicht je ein Stable- und Snapshot-Release.
-name: OpenWrt Multi Device Builder with cleanup
+name: OpenWrt Pesa1234 Multi Device Builder with cleanup
 
 permissions:
   contents: write
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REPO_URL: https://github.com/openwrt/openwrt.git
+  REPO_URL: https://github.com/pesa1234/openwrt.git
   TZ: Europe/Berlin
 
 jobs:
