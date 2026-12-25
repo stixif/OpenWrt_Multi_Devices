@@ -1,4 +1,4 @@
-# Baut alle Geräte und veröffentlicht je ein Stable- und Snapshot-Release.
+# Baut alle Geräte aus dem pesa1234-Branch und legt ein Test-Release als Draft an.
 name: OpenWrt Pesa1234 Multi Device Builder with cleanup
 
 permissions:
@@ -6,15 +6,18 @@ permissions:
 
 on:
   workflow_dispatch:
+  # Montags 04:00 UTC. GitHub startet Zeitpläne nur vom Default-Branch (main),
+  # solange diese Datei nur in pesa1234 liegt, bitte manuell starten.
   schedule:
-    - cron: "0 4 * * 0"
+    - cron: "0 4 * * 1"
 
 concurrency:
-  group: openwrt-build-release
+  group: openwrt-build-pesa1234
   cancel-in-progress: false
 
 env:
   REPO_URL: https://github.com/pesa1234/openwrt.git
+  RELEASE_NAME: Pesa1234_next_5.0.0
   TZ: Europe/Berlin
 
 jobs:
@@ -39,16 +42,15 @@ jobs:
           ]')
 
           BRANCHES='[]'
-          for spec in "openwrt-25.12:stable:false" "master:snapshot:true"; do
-            IFS=: read -r branch channel prerelease <<< "$spec"
+          for spec in "next-r5.0.0.rss.sfo-sqm.mtk:test"; do
+            IFS=: read -r branch channel <<< "$spec"
             sha=$(git ls-remote --heads "$REPO_URL" "refs/heads/$branch" | awk '{print $1}')
             if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
               echo "::error::Could not determine the OpenWrt commit for $branch."
               exit 1
             fi
-            BRANCHES=$(jq -c --arg branch "$branch" --arg channel "$channel" \
-              --argjson prerelease "$prerelease" --arg sha "$sha" \
-              '. + [{branch:$branch, channel:$channel, prerelease:$prerelease, sha:$sha}]' <<< "$BRANCHES")
+            BRANCHES=$(jq -c --arg branch "$branch" --arg channel "$channel" --arg sha "$sha" \
+              '. + [{branch:$branch, channel:$channel, sha:$sha}]' <<< "$BRANCHES")
           done
 
           MATRIX=$(jq -cn --argjson branches "$BRANCHES" --argjson devices "$DEVICES" \
@@ -197,17 +199,14 @@ jobs:
 
       - name: Prepare OpenWrt change notes
         run: |
-          TAG="openwrt-bundle-${CHANNEL}-${GITHUB_RUN_ID}"
+          TAG="${RELEASE_NAME}-${GITHUB_RUN_ID}"
           PREVIOUS=$(gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" \
-            | jq -r --arg channel "$CHANNEL" --arg tag "$TAG" '
+            | jq -r --arg name "$RELEASE_NAME" --arg tag "$TAG" '
                 [ .[][] |
-                  select(.draft == false and .tag_name != $tag) |
-                  select(.tag_name | test("^openwrt-bundle-" + $channel + "-[0-9]+$")) ] |
-                sort_by([.published_at, .id]) | last |
-                if . == null then ""
-                else ([.body | capture("<!-- openwrt-commit: (?<sha>[0-9a-f]{40}) -->")?.sha] | .[0] //
-                  error("Previous bundle release has no OpenWrt commit"))
-                end')
+                  select(.tag_name != $tag) |
+                  select(.tag_name | startswith($name + "-")) ] |
+                sort_by(.id) | last | .body // "" |
+                [capture("<!-- openwrt-commit: (?<sha>[0-9a-f]{40}) -->").sha] | .[0] // ""')
 
           git init -q openwrt-history
           git -C openwrt-history fetch --filter=blob:none "$REPO_URL" "$SHA"
@@ -220,24 +219,23 @@ jobs:
             jq -r '.[].name | "- " + .' <<< "$DEVICES"
             echo
             echo "## OpenWrt changes"
-            if [ -n "$PREVIOUS" ]; then
-              if ! git -C openwrt-history merge-base --is-ancestor "$PREVIOUS" "$SHA"; then
-                echo "::error::The previous OpenWrt commit is not an ancestor of $SHA." >&2
-                exit 1
-              fi
+            # pesa1234 schreibt seine Branches gelegentlich neu; dann nur den aktuellen Commit zeigen.
+            if [ -n "$PREVIOUS" ] && git -C openwrt-history merge-base --is-ancestor "$PREVIOUS" "$SHA"; then
               git -C openwrt-history log --format='### %s%n%n%b%nCommit: %H%n' "$PREVIOUS..$SHA"
             else
               git -C openwrt-history show -s --format='### %s%n%n%b%nCommit: %H%n' "$SHA"
             fi
           } > release-notes.md
 
-      - name: Publish combined release
+      - name: Create draft test release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: openwrt-bundle-${{ matrix.channel }}-${{ github.run_id }}
-          name: OpenWrt ${{ matrix.channel }} - ${{ matrix.branch }} - Run ${{ github.run_id }}
-          prerelease: ${{ matrix.prerelease }}
-          make_latest: ${{ !matrix.prerelease }}
+          tag_name: ${{ env.RELEASE_NAME }}-${{ github.run_id }}
+          name: ${{ env.RELEASE_NAME }}
+          target_commitish: ${{ github.sha }}
+          draft: true
+          prerelease: true
+          make_latest: false
           body_path: release-notes.md
           fail_on_unmatched_files: true
           files: |
@@ -257,21 +255,19 @@ jobs:
       CURRENT_RUN: ${{ github.run_id }}
 
     steps:
-      - name: Keep ten releases per channel
+      - name: Keep ten draft test releases
         if: ${{ needs.release.result == 'success' }}
         run: |
-          OLD_TAGS=$(gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" \
-            | jq -r '
-                [ .[][] | select(.draft == false) ] as $releases |
-                ["stable", "snapshot"][] as $channel |
-                [ $releases[] |
-                  select(.tag_name | test("^openwrt-bundle-" + $channel + "-[0-9]+$")) ] |
-                sort_by([.published_at, .id]) | reverse | .[10:] | .[].tag_name')
-          while IFS= read -r tag; do
-            [ -n "$tag" ] || continue
-            echo "Deleting old combined release: $tag"
-            gh release delete --yes --cleanup-tag -- "$tag"
-          done <<< "$OLD_TAGS"
+          OLD_DRAFTS=$(gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" \
+            | jq -r --arg name "$RELEASE_NAME" '
+                [ .[][] |
+                  select(.draft and (.tag_name | startswith($name + "-"))) ] |
+                sort_by(.id) | reverse | .[10:] | .[].id')
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            echo "Deleting old draft test release: $id"
+            gh api --method DELETE "repos/${GH_REPO}/releases/${id}"
+          done <<< "$OLD_DRAFTS"
 
       - name: Keep latest workflow runs
         if: ${{ always() }}
