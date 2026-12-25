@@ -121,26 +121,60 @@ jobs:
       
       - name: Collect firmware and build files
         run: |
+          set -euo pipefail
           shopt -s nullglob
+          
+          echo "=== Suche Target-Verzeichnisse für $DEVICE ==="
+          
           targets=(openwrt/bin/targets/*/*)
-          if [ "${#targets[@]}" -ne 1 ] || [ ! -d "${targets[0]}" ]; then
-            echo "::error::Expected exactly one target directory for $DEVICE."
-            exit 1
+          
+          if [ "${#targets[@]}" -eq 0 ]; then
+              echo "::error::No target directory found for $DEVICE."
+              find openwrt/bin/targets -maxdepth 4 -print 2>/dev/null || true
+              exit 1
           fi
-
-          target="${targets[0]}"
-          mkdir -p "artifact/$DEVICE/archive" "artifact/$DEVICE/firmware"
-          cp -a "$target/." "artifact/$DEVICE/archive/"
-          images=("$target"/*sysupgrade*.bin)
-          if [ "${#images[@]}" -eq 0 ]; then
-            echo "::error::No sysupgrade image for $DEVICE."
-            exit 1
-          fi
-          for image in "${images[@]}"; do
-            name="${image##*/}"
-            cp "$image" "artifact/$DEVICE/firmware/${name%.bin}-${DEVICE}.bin"
-            rm -- "artifact/$DEVICE/archive/$name"
+          
+          # Nur Verzeichnisse berücksichtigen
+          valid_targets=()
+          for dir in "${targets[@]}"; do
+              [ -d "$dir" ] && valid_targets+=("$dir")
           done
+          
+          if [ "${#valid_targets[@]}" -eq 0 ]; then
+              echo "::error::No valid target directory for $DEVICE."
+              exit 1
+          fi
+          
+          # Firmware-Dateien in allen gefundenen Targets suchen
+          images=()
+          for dir in "${valid_targets[@]}"; do
+              found=("$dir"/*sysupgrade*.bin)
+              images+=("${found[@]}")
+          done
+          
+          if [ "${#images[@]}" -eq 0 ]; then
+              echo "::error::No sysupgrade image for $DEVICE."
+              find openwrt/bin/targets -type f -print
+              exit 1
+          fi
+          
+          mkdir -p "artifact/$DEVICE/archive" "artifact/$DEVICE/firmware"
+          
+          for dir in "${valid_targets[@]}"; do
+              echo "Archiviere: $dir"
+              cp -a "$dir/." "artifact/$DEVICE/archive/"
+          done
+          
+          for image in "${images[@]}"; do
+              name="${image##*/}"
+              echo "Firmware gefunden: $name"
+          
+              cp "$image" "artifact/$DEVICE/firmware/${name%.bin}-${DEVICE}.bin"
+              rm -f "artifact/$DEVICE/archive/$name"
+          done
+          
+          echo "Build-Artefakte für $DEVICE erfolgreich gesammelt."
+
 
       - name: Upload device files
         uses: actions/upload-artifact@v4
