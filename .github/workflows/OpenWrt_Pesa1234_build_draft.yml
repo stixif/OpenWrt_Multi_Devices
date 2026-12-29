@@ -17,7 +17,7 @@ concurrency:
 
 env:
   REPO_URL: https://github.com/pesa1234/openwrt.git
-  RELEASE_NAME: Pesa1234_next_5.0.0
+  RELEASE_NAME: Pesa1234_next_5.0.1
   TZ: Europe/Berlin
 
 jobs:
@@ -41,7 +41,7 @@ jobs:
           ]')
 
           BRANCHES='[]'
-          for spec in "next-r5.0.0.rss.sfo-sqm.mtk:test"; do
+          for spec in "next-r5.0.1.rss.sfo-sqm.mtk:test"; do
             IFS=: read -r branch channel <<< "$spec"
             sha=$(git ls-remote --heads "$REPO_URL" "refs/heads/$branch" | awk '{print $1}')
             if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
